@@ -104,6 +104,40 @@ const sortAlphabetically = () => {
   toast('已按名称排序', 'success', 2000)
 }
 
+/**
+ * 【v3.37.0】分组拖动排序（鼠标拖）
+ * 插入式：拖到某一行上 → 它插到那一行的位置，那行及其后的全部后延一位
+ * 改完 emit('update-groups-immediate', list) → PUT /api/config/groups → 多节点同步
+ */
+const dragFrom = ref(null)
+const dragOver = ref(null)
+
+const onGroupDragStart = (e, index) => {
+  dragFrom.value = index
+  e.dataTransfer.effectAllowed = 'move'
+  e.dataTransfer.setData('text/plain', String(index))
+}
+
+const onGroupDragOver = (e, index) => {
+  if (dragFrom.value === null || dragFrom.value === index) return
+  dragOver.value = index
+}
+
+const onGroupDrop = (e, index) => {
+  const from = dragFrom.value
+  dragFrom.value = null
+  dragOver.value = null
+  if (from === null || from === index) return
+  const list = [...props.groups]
+  const [moved] = list.splice(from, 1)
+  const insertAt = index > from ? index - 1 : index
+  list.splice(insertAt, 0, moved)
+  emit('update-groups-immediate', list)
+  toast('已调整为第 ' + (insertAt + 1) + ' 位', 'success', 2000)
+}
+
+const onGroupDragEnd = () => { dragFrom.value = null; dragOver.value = null }
+
 const removeGroupFromArray = (groupName) => {
   emit('update-groups-immediate', props.groups.filter((g) => g !== groupName))
   deleteTarget.value = null
@@ -127,7 +161,17 @@ const removeGroupFromArray = (groupName) => {
 
     <!-- 列表：一行一个，沿用原来的胶囊配色 -->
     <div class="group-rows mt-3">
-      <div v-for="(g, index) in groups" :key="g" class="group-row">
+      <div
+        v-for="(g, index) in groups"
+        :key="g"
+        class="group-row"
+        :class="{ 'is-dragging': dragFrom === index, 'is-drop-target': dragOver === index }"
+        draggable="true"
+        @dragstart="onGroupDragStart($event, index)"
+        @dragover.prevent="onGroupDragOver($event, index)"
+        @drop.prevent="onGroupDrop($event, index)"
+        @dragend="onGroupDragEnd"
+      >
         <template v-if="renaming === g">
           <input v-model="renameValue" type="text" class="glass-input flex-1" @keyup.enter="commitRename" @keyup.esc="cancelRename" />
           <button class="btn-primary row-btn" :disabled="busy" @click="commitRename">保存</button>
@@ -269,4 +313,14 @@ const removeGroupFromArray = (groupName) => {
 .sort-hint-row { display: flex; align-items: center; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
 .sort-hint { font-size: 11.5px; opacity: .55; flex: 1; min-width: 140px; }
 .sort-btn { font-size: 12px; padding: 6px 12px; display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
+.group-row { cursor: grab; }
+.group-row.is-dragging { opacity: .4; }
+.group-row.is-drop-target {
+  outline: 2px dashed color-mix(in srgb, var(--theme-accent, #3b82f6) 65%, transparent);
+  outline-offset: 2px;
+}
+.group-row::before {
+  content: "⠿"; opacity: .3; font-size: 13px; line-height: 1;
+  margin-right: 2px; flex-shrink: 0;
+}
 </style>

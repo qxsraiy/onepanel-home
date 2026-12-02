@@ -323,6 +323,80 @@ async function openSettings(tab) {
   if (tab) settingsTab.value = tab
 }
 
+// ── 浏览器标签页图标（v3.37.0）──
+// 【v3.37.0】siteIcon 现在会真的应用到 <link rel="icon">。
+// 三种输入都支持：data:（本地图片）/ http(s)（外链）/ mdi:xxx（图标库代码，转 SVG data URI）
+let _faviconCache = {}
+async function loadMdiIconBody(name) {
+  const key = String(name || "").trim()
+  if (!/^mdi:/.test(key)) return ""
+  if (_faviconCache[key]) return _faviconCache[key]
+  try {
+    const mod = await import("./assets/icons-mdi.json")
+    const set = mod.default || mod
+    const short = key.slice(4)
+    const body = (set.icons && set.icons[short] && set.icons[short].body) ||
+                 (set.aliases && set.aliases[short] && set.icons && set.icons[set.aliases[short].parent] && set.icons[set.aliases[short].parent].body) ||
+                 ""
+    _faviconCache[key] = body
+    return body
+  } catch { return "" }
+}
+
+function mdiFaviconDataUri(body, color) {
+  const fill = color || "#3b82f6"
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24"><path fill="${fill}" d="${body}"/></svg>`
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)
+}
+
+async function applyFavicon(icon, accent) {
+  const raw = String(icon || "").trim()
+  if (!raw) return
+  let link = document.querySelector('link[rel="icon"]')
+  if (!link) {
+    link = document.createElement("link")
+    link.rel = "icon"
+    document.head.appendChild(link)
+  }
+  try {
+    if (/^data:/.test(raw)) {
+      const semi = raw.indexOf(";")
+      if (semi > 5) link.type = raw.slice(5, semi)
+      link.removeAttribute("sizes")
+      link.href = raw
+      return
+    }
+    if (/^https?:\/\//i.test(raw)) {
+      link.removeAttribute("type")
+      link.removeAttribute("sizes")
+      // 加时间戳：改了链接地址但文件名没变时也能刷新
+      link.href = raw + (raw.includes("?") ? "&" : "?") + "t=" + Date.now()
+      return
+    }
+    if (/^mdi:/.test(raw)) {
+      const body = await loadMdiIconBody(raw)
+      if (!body) return
+      link.type = "image/svg+xml"
+      link.removeAttribute("sizes")
+      link.href = mdiFaviconDataUri(body, accent)
+      return
+    }
+    // 其它前缀（logos: / simple-icons: 等）→ 用 Iconify 官方外链 SVG
+    const [prefix, name] = raw.split(":")
+    if (prefix && name) {
+      link.removeAttribute("type")
+      link.href = `https://api.iconify.design/${prefix}/${name}.svg?height=32`
+    }
+  } catch { /* 忽略 */ }
+}
+
+// 主题色变化时也重画一次（SVG 图标用强调色填充）
+watch(
+  () => [globalSettings.value.siteIcon, globalSettings.value.themeAccent],
+  ([icon, accent]) => { applyFavicon(icon, accent) },
+  { immediate: true }
+)
+
 const handleSaveSettings = (newSettings, closePanel = true) => {
   globalSettings.value = newSettings
   syncThemeCookie(newSettings)
@@ -1832,7 +1906,7 @@ onUnmounted(() => {
           </div>
           <div class="menu-item" @click.stop="toggleFlag(contextMenu.item, 'isHidden')">
             <AppIcon :icon="contextMenu.item?.isHidden ? 'mdi:eye' : 'mdi:eye-off'" />
-            {{ contextMenu.item?.isHidden ? '取消隐藏' : '隐藏这张卡' }}
+            {{ contextMenu.item?.isHidden ? '取消隐藏' : '隐藏卡片' }}
           </div>
           <div v-if="contextMenu.item?.isMonitored" class="menu-item" @click.stop="openUptime(contextMenu.item)">
             <AppIcon icon="mdi:chart-timeline-variant" /> 查看存活历史
@@ -1852,13 +1926,9 @@ onUnmounted(() => {
             </button>
           </div>
 
-          <div v-if="!isMobile" class="menu-item mobile-hide" @click.stop="openInWindow(contextMenu.item)">
-            <AppIcon icon="mdi:window-maximize" /> 悬浮小窗打开
-            <span class="menu-hint">仅电脑端</span>
-          </div>
 
           <div class="menu-divider"></div>
-          <div class="menu-item" @click.stop="editItem"><AppIcon icon="mdi:pencil-outline" /> 编辑此应用</div>
+          <div class="menu-item" @click.stop="editItem"><AppIcon icon="mdi:pencil-outline" /> 编辑</div>
           <div class="menu-item text-danger" @click.stop="deleteItem"><AppIcon icon="mdi:trash-can-outline" /> 删除</div>
         </template>
       </div>
@@ -1914,12 +1984,22 @@ onUnmounted(() => {
             <label>密码 / 敏感信息（默认打码，眼睛查看，复制按钮直接取用）</label>
             <div v-for="(entry, idx) in memoForm.entries" :key="idx" class="memo-entry">
               <input v-model="entry.label" class="glass-input memo-entry-label" maxlength="60" placeholder="名称，如 SSH" />
+              <!-- 【v3.38.0】防 Chrome 密码管理器自动填充：
+                   不用 type="password"（会被识别成登录框），改用 text + CSS 掩码。
+                   同时加 autocomplete="new-password" 和 data-lpignore，覆盖各类密码管理器。 -->
+              <input v-model="entry.label" class="glass-input memo-entry-label" maxlength="60"
+                     placeholder="名称，如 SSH" autocomplete="off" data-lpignore="true" data-1p-ignore />
               <input
                 v-model="entry.value"
                 class="glass-input memo-entry-value"
+                :class="{ 'is-masked': entry.masked && !memoRevealed.has(idx) }"
                 maxlength="1000"
                 placeholder="内容"
-                :type="entry.masked && !memoRevealed.has(idx) ? 'password' : 'text'"
+                type="text"
+                autocomplete="new-password"
+                data-lpignore="true"
+                data-1p-ignore
+                spellcheck="false"
               />
               <button class="memo-icon-btn" title="显示 / 隐藏" @click="toggleMemoReveal(idx)">
                 <AppIcon :icon="entry.masked && !memoRevealed.has(idx) ? 'mdi:eye-off' : 'mdi:eye'" />
@@ -2258,7 +2338,7 @@ onUnmounted(() => {
           
           <div class="form-group row-checkbox">
             <label class="switch"><input type="checkbox" v-model="formData.isHidden"><span class="slider-round"></span></label>
-            <span>隐藏这张卡（默认不上首页，快捷键 h 可临时显示）</span>
+            <span>隐藏卡片（默认不上首页，快捷键 h 可临时显示）</span>
           </div>
           <div class="form-group row-checkbox">
             <label class="switch"><input type="checkbox" v-model="formData.isMonitored"><span class="slider-round"></span></label>
@@ -2530,6 +2610,12 @@ onUnmounted(() => {
 .memo-modal .form-group:last-child { margin-bottom: 4px; }
 .memo-note { resize: vertical; min-height: 92px; line-height: 1.55; font-size: 13px; }
 .memo-count { font-size: 11px; opacity: .45; text-align: right; margin-top: 4px; }
+.memo-entry-value.is-masked {
+  -webkit-text-security: disc;
+  text-security: disc;
+  font-family: monospace;
+  letter-spacing: 2px;
+}
 .memo-entry { display: flex; gap: 6px; align-items: center; margin-bottom: 8px; }
 .memo-entry-label { width: 120px; flex-shrink: 0; }
 .memo-entry-value { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -2687,10 +2773,11 @@ select.glass-input option { background-color: var(--theme-bg, #0f172a); color: v
   background: color-mix(in srgb, var(--theme-color) 5%, transparent) !important;
   padding: 12px; border-radius: 10px;
 }
-.switch { position: relative; display: inline-block; width: 40px; height: 22px; flex-shrink: 0; }
+.switch { position: relative; display: inline-block; width: 40px; height: 22px; flex-shrink: 0; contain: layout paint; }
 .switch input { opacity: 0; width: 0; height: 0; }
-.slider-round { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: color-mix(in srgb, var(--theme-color) 25%, transparent); transition: .4s; border-radius: 22px; }
-.slider-round:before { position: absolute; content: ""; height: 16px; width: 16px; left: 3px; bottom: 3px; background-color: white; transition: .4s; border-radius: 50%; }
+/* 【v3.37.0】开关动画：400ms → 180ms，原版太长，操作时明显"卡顿" */
+.slider-round { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; background-color: color-mix(in srgb, var(--theme-color) 25%, transparent); transition: background-color .18s cubic-bezier(.4,0,.2,1); border-radius: 22px; }
+.slider-round:before { position: absolute; content: ""; height: 16px; width: 16px; left: 3px; bottom: 3px; background-color: white; transition: transform .18s cubic-bezier(.34,1.15,.64,1); border-radius: 50%; will-change: transform; }
 input:checked + .slider-round { background-color: #10b981; }
 input:checked + .slider-round:before { transform: translateX(18px); }
 .slider { -webkit-appearance: none; appearance: none; width: 100%; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--theme-color) 20%, transparent); margin-top: 15px; }

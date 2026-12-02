@@ -462,16 +462,45 @@ const handleCloseCheck = async () => {
             <div class="setting-block">
               <h4>网站基础信息</h4>
               <div class="form-row" style="margin-bottom:15px"><div class="flex-2"><label>全局标题</label><input v-model="localSettings.siteTitle" type="text" class="glass-input full-w" placeholder="如: 个人数字枢纽" /></div></div>
-              <div class="form-group"><label>全局图标</label>
-                <div class="icon-upload-row" style="display: flex; align-items: center; gap: 8px;">
-                  <input v-if="!localSettings.siteIcon?.startsWith('data:')" v-model="localSettings.siteIcon" type="text" placeholder="mdi:home-circle 或 http://" class="glass-input flex-1" />
-                  <div v-else class="glass-input flex-1" style="color: #64ffda; display:flex; flex-direction:row; align-items:center; justify-content:space-between; height: 38px; padding: 0 12px; box-sizing: border-box;">
-                    <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">✅ 已应用本地图片</span>
-                    <button style="background:none; border:none; color:#ef4444; cursor:pointer;" @click="clearSiteIcon">清除</button>
+              <!-- 【v3.37.0】浏览器标签页图标：一个输入框 + 本地图片 + 在线图标库 -->
+              <div class="form-group">
+                <label>浏览器标签页图标</label>
+                <div class="icon-upload-row" style="display:flex; align-items:center; gap:8px;">
+                  <input
+                    v-if="!localSettings.siteIcon?.startsWith('data:')"
+                    v-model="localSettings.siteIcon"
+                    type="text" class="glass-input flex-1"
+                    placeholder="mdi:home-circle 或 https://… 或留空用默认"
+                  />
+                  <div v-else class="glass-input flex-1" style="color:#10b981;display:flex;align-items:center;justify-content:space-between;">
+                    <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">✅ 已应用本地图片</span>
+                    <button style="background:none;border:none;color:#ef4444;cursor:pointer;" @click="clearSiteIcon">清除</button>
                   </div>
-                  <label class="upload-btn" style="height: 38px; display:flex; align-items:center; cursor:pointer;">
-                    <AppIcon icon="mdi:upload" /> 本地图片<input type="file" accept="image/*" @change="handleSiteIconUpload" style="display: none;" />
+                  <label class="upload-btn" style="height:38px;display:flex;align-items:center;cursor:pointer;">
+                    <AppIcon icon="mdi:upload" /> 本地图片
+                    <input type="file" accept="image/*" @change="handleSiteIconUpload" style="display:none" />
                   </label>
+                </div>
+                <!-- 实时预览 + 在线图标库入口 -->
+                <div class="icon-lib-row" style="display:flex; align-items:center; gap:10px; margin-top:10px;">
+                  <span class="icon-preview" :title="localSettings.siteIcon">
+                    <img
+                      v-if="/^(data:|https?:)/i.test(localSettings.siteIcon || '')"
+                      :src="localSettings.siteIcon" alt=""
+                    />
+                    <AppIcon v-else :icon="localSettings.siteIcon || 'mdi:home-circle'" />
+                  </span>
+                  <span style="font-size:11.5px;opacity:.5;">标签页预览</span>
+                  <a
+                    class="icon-lib-btn"
+                    href="https://icon-sets.iconify.design/"
+                    target="_blank" rel="noopener noreferrer"
+                    style="margin-left:auto;"
+                    title="打开 Iconify 图标库，复制名称粘贴到上面"
+                  >
+                    <AppIcon icon="mdi:open-in-new" />
+                    <span>在线图标库</span>
+                  </a>
                 </div>
               </div>
             </div>
@@ -654,11 +683,28 @@ const handleCloseCheck = async () => {
           <div v-if="activeTab === 'account'" class="tab-pane">
             <div class="setting-block">
               <h4><AppIcon icon="mdi:shield-account" /> 账号安全设置</h4>
-              <div class="form-group"><label>原账号标识</label><div class="glass-input full-w" style="background:color-mix(in srgb, var(--theme-color) 7%, transparent); color:#64ffda; user-select:none;">{{ currentUsername || '获取中...' }}</div></div>
-              <div class="form-group mt-3"><label>原密码 <span style="color:#ef4444">(必填，验证身份)</span></label><input v-model="accountForm.oldPassword" type="password" class="glass-input full-w" placeholder="输入当前密码以继续操作" /></div>
-              <div style="height: 1px; background: color-mix(in srgb, var(--theme-color) 12%, transparent); margin: 20px 0;"></div>
-              <div class="form-group mt-3"><label>新账号名称 <span style="color: color-mix(in srgb, var(--theme-color) 60%, transparent)">(可选，不修改请留空)</span></label><input v-model="accountForm.newUsername" type="text" class="glass-input full-w" placeholder="不填写则保持原账号" /></div>
-              <div class="form-group mt-3"><label>新密码 <span style="color: color-mix(in srgb, var(--theme-color) 60%, transparent)">(可选，修改至少 8 位)</span></label><input v-model="accountForm.newPassword" type="password" class="glass-input full-w" placeholder="不填写则保持原密码（至少 8 位，含数字或符号）" /></div>
+              <!-- 【v3.37.0】两行两列：原账号|原密码，新账号|新密码 -->
+              <div class="form-row">
+                <div class="flex-1">
+                  <label>原账号标识</label>
+                  <div class="glass-input full-w" style="background:color-mix(in srgb, var(--theme-color) 7%, transparent); color:#64ffda; user-select:none;">{{ currentUsername || '获取中...' }}</div>
+                </div>
+                <div class="flex-1">
+                  <label>原密码 <span style="color:#ef4444">(必填，验证身份)</span></label>
+                  <input v-model="accountForm.oldPassword" type="password" class="glass-input full-w" placeholder="输入当前密码" />
+                </div>
+              </div>
+              <div style="height: 1px; background: color-mix(in srgb, var(--theme-color) 12%, transparent); margin: 18px 0;"></div>
+              <div class="form-row">
+                <div class="flex-1">
+                  <label>新账号名称 <span style="color: color-mix(in srgb, var(--theme-color) 60%, transparent)">(可选)</span></label>
+                  <input v-model="accountForm.newUsername" type="text" class="glass-input full-w" placeholder="留空则不改" />
+                </div>
+                <div class="flex-1">
+                  <label>新密码 <span style="color: color-mix(in srgb, var(--theme-color) 60%, transparent)">(可选，≥8 位)</span></label>
+                  <input v-model="accountForm.newPassword" type="password" class="glass-input full-w" placeholder="留空则不改" />
+                </div>
+              </div>
               <div class="action-row mt-4"><button class="btn-primary" style="background: #ef4444" @click="handleUpdateAccount">验证并应用修改</button></div>
             </div>
 
@@ -871,4 +917,12 @@ input:checked + .slider-round:before { transform: translateX(18px); }
 
 .webdav-status-box { display: flex; justify-content: space-between; align-items: center; background: rgba(16, 185, 129, 0.08); border: 1px dashed rgba(16, 185, 129, 0.3); padding: 16px; border-radius: 10px; color: var(--theme-color); }
 .status-text { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.icon-preview {
+  width: 30px; height: 30px; border-radius: 7px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  background: color-mix(in srgb, var(--theme-color) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-color) 14%, transparent);
+  font-size: 20px; overflow: hidden;
+}
+.icon-preview img { width: 100%; height: 100%; object-fit: contain; }
 </style>
