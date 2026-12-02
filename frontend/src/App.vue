@@ -1983,7 +1983,6 @@ onUnmounted(() => {
           <div class="form-group">
             <label>密码 / 敏感信息（默认打码，眼睛查看，复制按钮直接取用）</label>
             <div v-for="(entry, idx) in memoForm.entries" :key="idx" class="memo-entry">
-              <input v-model="entry.label" class="glass-input memo-entry-label" maxlength="60" placeholder="名称，如 SSH" />
               <!-- 【v3.38.0】防 Chrome 密码管理器自动填充：
                    不用 type="password"（会被识别成登录框），改用 text + CSS 掩码。
                    同时加 autocomplete="new-password" 和 data-lpignore，覆盖各类密码管理器。 -->

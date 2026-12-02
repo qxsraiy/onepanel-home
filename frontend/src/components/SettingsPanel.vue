@@ -917,12 +917,28 @@ input:checked + .slider-round:before { transform: translateX(18px); }
 
 .webdav-status-box { display: flex; justify-content: space-between; align-items: center; background: rgba(16, 185, 129, 0.08); border: 1px dashed rgba(16, 185, 129, 0.3); padding: 16px; border-radius: 10px; color: var(--theme-color); }
 .status-text { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.icon-preview img { width: 100%; height: 100%; object-fit: contain; }
+/* 【v3.38.0】在线图标库按钮：和 .upload-btn 同款风格，之前没样式全是浏览器默认 */
+.icon-lib-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 30px; padding: 0 12px; border-radius: 9px;
+  background: color-mix(in srgb, var(--theme-color) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-color) 18%, transparent);
+  color: var(--theme-color);
+  font-size: 12px; font-weight: 500; text-decoration: none; cursor: pointer;
+  white-space: nowrap; transition: background .18s, border-color .18s;
+}
+.icon-lib-btn:hover {
+  background: color-mix(in srgb, var(--theme-accent, #3b82f6) 14%, transparent);
+  border-color: color-mix(in srgb, var(--theme-accent, #3b82f6) 45%, transparent);
+}
+/* 标签页预览那行：预览块 + 说明 + 右侧按钮 */
 .icon-preview {
-  width: 30px; height: 30px; border-radius: 7px; flex-shrink: 0;
+  width: 30px; height: 30px; border-radius: 8px; flex-shrink: 0;
   display: flex; align-items: center; justify-content: center;
-  background: color-mix(in srgb, var(--theme-color) 10%, transparent);
-  border: 1px solid color-mix(in srgb, var(--theme-color) 14%, transparent);
-  font-size: 20px; overflow: hidden;
+  background: color-mix(in srgb, var(--theme-color) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--theme-color) 16%, transparent);
+  font-size: 19px; overflow: hidden;
 }
 .icon-preview img { width: 100%; height: 100%; object-fit: contain; }
 </style>
