@@ -43,6 +43,8 @@ async function ensureColumns(prisma) {
   const adds = [
     // v3.7.5：成员设备名
     "ALTER TABLE Member ADD COLUMN name TEXT DEFAULT ''",
+    // v3.39.0：成员上报的版本号（用于「已加入的设备」显示 + 可升级提示）
+    "ALTER TABLE Member ADD COLUMN version TEXT DEFAULT ''",
     // v3.7.0：主题强调色
     'ALTER TABLE AppConfig ADD COLUMN themeAccent TEXT',
     // v3.9.3：Passkey 的 PRF 包裹

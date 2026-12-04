@@ -79,6 +79,43 @@ async function loadNetConfig() {
 const nodeStats = ref({ self: null, nodes: [], ts: 0 })
 const hoverNodeId = ref('')
 let nodeStatsTimer = null
+// 【v3.39.0】本机版本（用来判断别的节点是否可以升级）
+const myVersion = ref('')
+async function loadMyVersion() {
+  try { const { data } = await axios.get('/api/system/version'); myVersion.value = data.version || '' } catch { /* 忽略 */ }
+}
+/** 版本比较：a 比 b 旧返回 true（只做 X.Y.Z 数字比较，够用） */
+function isOlder(a, b) {
+  if (!a || !b) return false
+  const pa = String(a).split('.').map(Number)
+  const pb = String(b).split('.').map(Number)
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const x = pa[i] || 0, y = pb[i] || 0
+    if (x < y) return true
+    if (x > y) return false
+  }
+  return false
+}
+// 正在触发升级的 nodeId 集合（防止连点）
+const upgradingNodes = ref(new Set())
+const triggerUpgrade = async (member) => {
+  if (upgradingNodes.value.has(member.nodeId)) return
+  if (!confirm('确定让「' + (member.name || shortId(member.nodeId)) + '」升级到最新版吗？\n\n对方会自动重启，期间那台的页面会短暂打不开。')) return
+  upgradingNodes.value = new Set([...upgradingNodes.value, member.nodeId])
+  try {
+    const { data } = await axios.post('/api/sync/upgrade-node', { nodeId: member.nodeId })
+    toast('已通知「' + (member.name || shortId(member.nodeId)) + '」开始升级' + (data.targetVersion ? '（当前 v' + data.targetVersion + '）' : ''), 'success', 5000)
+    // 30 秒后刷新一次状态，看版本有没有变
+    setTimeout(() => { loadNodeStats(); loadMyVersion(); }, 30000)
+  } catch (e) {
+    toast(e.response?.data?.error || '触发升级失败', 'error', 6000)
+  } finally {
+    const next = new Set(upgradingNodes.value)
+    next.delete(member.nodeId)
+    upgradingNodes.value = next
+  }
+}
+
 async function loadNodeStats() {
   try {
     const { data } = await axios.get('/api/nodes/stats')
@@ -161,6 +198,7 @@ onMounted(() => {
   loadJoinRequests()
   joinReqTimer = setInterval(loadJoinRequests, 5000)
   loadNodeStats()
+loadMyVersion()
   loadNetConfig()
   nodeStatsTimer = setInterval(loadNodeStats, 15000)
 })
@@ -502,6 +540,19 @@ onMounted(load);
             <code class="member-id" :title="m.nodeId">{{ m.name || shortId(m.nodeId) }}</code>
             <span class="member-url">{{ m.selfUrls || '—' }}</span>
             <span class="member-time">{{ fmtTime(m.lastSyncAt) }}</span>
+            <!-- 【v3.39.0】版本 + 可升级提示 -->
+            <span class="member-version">
+              {{ statsFor(m.nodeId)?.version ? 'v' + statsFor(m.nodeId).version : '—' }}
+            </span>
+            <button
+              v-if="statsFor(m.nodeId)?.version && myVersion && isOlder(statsFor(m.nodeId).version, myVersion)"
+              class="btn-outline up-btn"
+              :disabled="upgradingNodes.has(m.nodeId)"
+              :title="'升级到 v' + myVersion"
+              @click.stop="triggerUpgrade(m)"
+            >
+              {{ upgradingNodes.has(m.nodeId) ? '升级中…' : '可升级' }}
+            </button>
 
           </div>
         </div>
@@ -653,4 +704,15 @@ onMounted(load);
 .danger-mini { padding: 4px 10px; font-size: 11.5px; color: #f87171; border-color: rgba(248,113,113,.3); }
 .danger-mini:hover { background: rgba(248,113,113,.12); }
 .join-other { display: flex; flex-direction: column; gap: 8px; }
+.member-version {
+  font-size: 11px; opacity: .55; font-variant-numeric: tabular-nums;
+  min-width: 56px; text-align: right; flex-shrink: 0;
+}
+.up-btn {
+  height: 24px; padding: 0 10px; font-size: 11px;
+  border-color: #10b981 !important; color: #10b981 !important;
+  flex-shrink: 0;
+}
+.up-btn:hover { background: rgba(16, 185, 129, .12) !important; }
+.up-btn:disabled { opacity: .5; }
 </style>

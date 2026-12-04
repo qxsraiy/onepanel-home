@@ -218,6 +218,30 @@ async function initSystem() {
   // 【P1-11】远端卡片变更后重建明文快照（防抖 2 秒），
   // 否则别的节点改了书签，本机的 App 快照会一直停在旧版本
   syncEngine.setOnItemsApplied(() => { try { scheduleSnapshotRebuild(); } catch { /* 忽略 */ } });
+  // 【v3.39.0】启动后延迟 8 秒把自己的版本号广播给全网（member 实体只能改自己，天然安全）。
+  // 其他节点收到后写进 Member.version，用来在「已加入的设备」里显示版本 + 判断可升级。
+  setTimeout(() => {
+    (async () => {
+      try {
+        const me = nodeIdentity.self();
+        await recordSideChange('member', me.nodeId, 'self-version', {
+          nodeId: me.nodeId,
+          publicKey: me.publicKeyPem,
+          version: APP_VERSION,
+          status: 'active',
+        });
+        if (syncEngine && typeof syncEngine.kick === 'function') syncEngine.kick();
+        // 自己的 Member 行也要更新（applyChange 只处理别人的变更，不会本地回环）
+        await prisma.$executeRawUnsafe(
+          'UPDATE Member SET version = ? WHERE nodeId = ?',
+          String(APP_VERSION), me.nodeId
+        ).catch(() => {});
+        console.log('[version-sync] 已广播本机版本 ' + APP_VERSION);
+      } catch (e) {
+        console.warn('[version-sync] 广播失败:', e.message);
+      }
+    })();
+  }, 8000);
   blobStore.init(prisma, async () => {
     const c = await prisma.appConfig.findUnique({ where: { id: 1 } });
     if (!c || !c.webdavUrl || !c.webdavUser || !c.webdavPass) return null;
@@ -2564,10 +2588,96 @@ app.post('/api/system/upgrade', authenticateToken, ah(async (req, res) => {
   res.json({ started: true, note: '升级在后台进行，面板会短暂不可用，稍后刷新即可' });
 }));
 
+/**
+ * 【v3.39.0】节点间一键升级（节点签名认证，不用 JWT）
+ * 供「已加入的设备」里点「升级」用：当前节点签名调对方，对方开自己的 upgrade.sh。
+ * 安全：authenticateNode 已验证签名；再确认发起方是 active 成员。
+ */
+app.post('/api/sync/upgrade', authenticateNode, ah(async (req, res) => {
+  const from = String(req.nodeAuth?.nodeId || '');
+  if (from) {
+    const m = await prisma.member.findUnique({ where: { nodeId: from } }).catch(() => null);
+    if (!m || m.status !== 'active') {
+      return res.status(403).json({ error: '只有网络成员能触发升级' });
+    }
+  }
+  if (!CAN_AUTO_UPGRADE()) {
+    return res.status(400).json({ error: '本节点安装形态不支持一键升级', installType: detectInstallType(), version: APP_VERSION });
+  }
+  if (upgradeJob.running) return res.status(409).json({ error: '本节点已有升级在进行', running: true, version: APP_VERSION });
+
+  const installRoots = [
+    process.env.OP_INSTALL_DIR,
+    process.env.ONEPANEL_HOME,
+    '/opt/onepanel',
+    path.join(process.cwd(), '..'),
+  ].filter(Boolean);
+  let script = '';
+  for (const root of installRoots) {
+    const p = path.join(String(root), 'current', 'upgrade.sh');
+    if (fs.existsSync(p)) { script = p; break; }
+  }
+  if (!script) return res.status(500).json({ error: '找不到 upgrade.sh', version: APP_VERSION });
+
+  upgradeJob = { running: true, startedAt: Date.now(), log: [], code: null, triggeredBy: from };
+  const { spawn } = require('child_process');
+  // 先把响应发回去，再延迟 2 秒启动 —— 否则前端可能连 started 都收不到（服务立刻重启）
+  res.json({ started: true, version: APP_VERSION, from });
+  setTimeout(() => {
+    const child = spawn('bash', [script, '--auto'], { detached: true, stdio: 'ignore' });
+    child.unref();
+    console.log('[remote-upgrade] 已由节点 ' + String(from).slice(0, 6) + ' 触发，开始升级');
+  }, 2000);
+}));
+
+/** 节点间查升级状态（节点签名） */
+app.get('/api/sync/upgrade/status', authenticateNode, (req, res) => {
+  res.json({
+    running: !!upgradeJob.running,
+    startedAt: upgradeJob.startedAt || 0,
+    triggeredBy: upgradeJob.triggeredBy || null,
+    code: upgradeJob.code,
+    version: APP_VERSION,
+  });
+});
+
+
 /** ④ 升级进度 */
 app.get('/api/system/upgrade/status', authenticateToken, (req, res) => {
   res.json(upgradeJob);
 });
+
+/**
+ * 【v3.39.0】前端用：让当前节点去触发【另一台】节点升级
+ * 浏览器不能跨域调对方，所以由当前节点签名转发。
+ */
+app.post('/api/sync/upgrade-node', authenticateToken, ah(async (req, res) => {
+  const targetId = String((req.body || {}).nodeId || '').trim();
+  if (!targetId) return res.status(400).json({ error: '缺少 nodeId' });
+  const me = nodeIdentity.self();
+  if (targetId === me.nodeId) return res.status(400).json({ error: '升级自己请用「关于」页的按钮', self: true });
+  const m = await prisma.member.findUnique({ where: { nodeId: targetId } }).catch(() => null);
+  if (!m) return res.status(404).json({ error: '成员不存在' });
+  if (m.status !== 'active') return res.status(400).json({ error: '该节点不是活跃状态' });
+  const urls = String(m.selfUrls || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (!urls.length) return res.status(400).json({ error: '该节点没有登记对外地址，无法触发' });
+  let lastErr = '';
+  for (const base of urls) {
+    try {
+      const r = await syncEngine.signedFetch(base + '/api/sync/upgrade', 'POST', '/api/sync/upgrade', {});
+      if (!r.ok) {
+        const body = await r.text().catch(() => '');
+        lastErr = 'HTTP ' + r.status + ' ' + String(body).slice(0, 120);
+        continue;
+      }
+      const data = await r.json().catch(() => ({}));
+      return res.json({ success: true, target: targetId, targetVersion: data.version || null });
+    } catch (e) {
+      lastErr = e.message;
+    }
+  }
+  return res.status(502).json({ error: '触发失败：' + (lastErr || '所有地址都不通') });
+}));
 
 // ====== 📱 手机 App / 桌面小组件 API（v3.10.0）======
 /**

@@ -504,6 +504,13 @@ async function applyChange(change) {
             ).catch(() => {});
           }
           result = { applied: true, reason: 'member-upserted' };
+          // 【v3.39.0】成员上报的版本号
+          if (info.version !== undefined) {
+            await db().$executeRawUnsafe(
+              'UPDATE Member SET version = ? WHERE nodeId = ?',
+              String(info.version || '').slice(0, 20), target
+            ).catch(() => {});
+          }
         }
       }
     } catch {
@@ -733,6 +740,6 @@ function stop() {
 const getPeerState = () => Object.fromEntries(peerState);
 
 module.exports = {init, start, stop, syncOnce, syncWithPeer, clampPushedCursors, localVector, setOnConfigApplied,
-  applyChange, verifyChange, signChange, signRequest, payloadDigest,
+  applyChange, verifyChange, signChange, signRequest, signedFetch, payloadDigest,
   getCursor, setCursor, pendingFor, markPushedTo,
   getPeerState, selfNodeId, TIMEOUT_MS, flushHlc, setOnItemsApplied };
