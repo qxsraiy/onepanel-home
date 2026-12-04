@@ -32,7 +32,7 @@ async function load() {
 async function checkUpdate() {
   busy.value = true
   try {
-    const r = await axios.get('/api/system/update-check')
+    const r = await axios.get('/api/system/update-check', { params: { force: 1 } })
     check.value = r.data
     if (r.data.hasUpdate) toast('发现新版本 ' + r.data.latest, 'success', 5000)
     else toast('已是最新版本', 'success')

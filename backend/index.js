@@ -2491,8 +2491,13 @@ app.get('/api/system/version', (req, res) => {
 /** GitHub 最新版查询缓存（1 小时） */
 const UPDATE_REPO = String(process.env.UPDATE_REPO || 'qxsraiy/onepanel-home');
 let updateCache = { at: 0, data: null };
-async function fetchLatestRelease() {
-  if (Date.now() - updateCache.at < 3600 * 1000 && updateCache.data) return updateCache.data;
+/**
+ * 查 GitHub 最新 Release
+ * 【v3.40.0】缓存从 1 小时压到 5 分钟，并支持 force 强制刷新 ——
+ * 之前发完新版，节点在发布前查过一次就会锁死 1 小时，看起来像"没有更新"。
+ */
+async function fetchLatestRelease(force = false) {
+  if (!force && Date.now() - updateCache.at < 5 * 60 * 1000 && updateCache.data) return updateCache.data;
   const r = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
     headers: { 'user-agent': 'onepanel/' + APP_VERSION, accept: 'application/vnd.github+json' },
   });
@@ -2526,7 +2531,9 @@ function cmpVersion(a, b) {
 /** ② 检查更新 */
 app.get('/api/system/update-check', authenticateToken, ah(async (req, res) => {
   try {
-    const latest = await fetchLatestRelease();
+    // 手动点「检查更新」带 ?force=1 → 绕过缓存，直接问 GitHub
+    const force = String(req.query.force || '') === '1';
+    const latest = await fetchLatestRelease(force);
     const hasUpdate = latest.version ? cmpVersion(latest.version, APP_VERSION) > 0 : false;
     res.json({
       current: APP_VERSION,
