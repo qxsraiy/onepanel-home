@@ -2559,6 +2559,27 @@ app.get('/api/system/update-check', authenticateToken, ah(async (req, res) => {
 }));
 
 /** 升级任务状态（内存，进程重启即清空） */
+/**
+ * 【v3.41.0】以"脱离 onepanel.service cgroup"的方式启动升级脚本
+ * 原因：systemd 默认 KillMode=control-group，systemctl restart onepanel 会杀掉
+ * cgroup 里所有进程 —— 包括刚刚由面板 spawn 出来的 upgrade.sh。
+ * 结果就是"软链切了、版本也换了，但健康检查后的清理旧版本永远不执行"。
+ * 优先用 systemd-run --scope 把它搬到独立 scope；不行再退回普通 spawn。
+ */
+function spawnUpgradeDetached(script, onLine) {
+  const { spawn, execSync } = require('child_process');
+  let hasSystemdRun = false;
+  try { execSync('command -v systemd-run', { stdio: 'ignore' }); hasSystemdRun = true; } catch { /* 无 */ }
+  const cmd = hasSystemdRun ? 'systemd-run' : 'bash';
+  const args = hasSystemdRun ? ['--scope', '--quiet', '--', 'bash', script, '--auto'] : [script, '--auto'];
+  const child = spawn(cmd, args, { detached: true, stdio: onLine ? ['ignore', 'pipe', 'pipe'] : 'ignore' });
+  if (onLine && child.stdout) child.stdout.on('data', (b) => onLine(b));
+  if (onLine && child.stderr) child.stderr.on('data', (b) => onLine(b));
+  child.on('close', (code) => { upgradeJob.running = false; upgradeJob.code = code; });
+  child.unref();
+  return child;
+}
+
 let upgradeJob = { running: false, startedAt: 0, log: [], code: null };
 
 /** ③ 一键升级（仅脚本版） */
@@ -2582,16 +2603,11 @@ app.post('/api/system/upgrade', authenticateToken, ah(async (req, res) => {
   }
   if (!script) return res.status(500).json({ error: '找不到 upgrade.sh，无法升级（请用命令行 bash /opt/onepanel/current/upgrade.sh）' });
   upgradeJob = { running: true, startedAt: Date.now(), log: [], code: null };
-  const { spawn } = require('child_process');
-  const child = spawn('bash', [script, '--auto'], { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   const push = (s) => {
     upgradeJob.log.push(String(s).slice(0, 500));
     if (upgradeJob.log.length > 200) upgradeJob.log.shift();
   };
-  child.stdout.on('data', (b) => push(b.toString()));
-  child.stderr.on('data', (b) => push(b.toString()));
-  child.on('close', (code) => { upgradeJob.running = false; upgradeJob.code = code; });
-  child.unref();
+  spawnUpgradeDetached(script, push);
   res.json({ started: true, note: '升级在后台进行，面板会短暂不可用，稍后刷新即可' });
 }));
 
@@ -2631,7 +2647,7 @@ app.post('/api/sync/upgrade', authenticateNode, ah(async (req, res) => {
   // 先把响应发回去，再延迟 2 秒启动 —— 否则前端可能连 started 都收不到（服务立刻重启）
   res.json({ started: true, version: APP_VERSION, from });
   setTimeout(() => {
-    const child = spawn('bash', [script, '--auto'], { detached: true, stdio: 'ignore' });
+    const child = spawnUpgradeDetached(script);
     child.unref();
     console.log('[remote-upgrade] 已由节点 ' + String(from).slice(0, 6) + ' 触发，开始升级');
   }, 2000);

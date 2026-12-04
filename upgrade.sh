@@ -10,6 +10,20 @@
 # ======================================================================
 set -uo pipefail
 
+# ----------------------------------------------------------------------
+# 【v3.41.0】脱离 onepanel.service 的 cgroup
+# ----------------------------------------------------------------------
+# systemd 默认 KillMode=control-group：面板里点升级 → spawn 出本脚本 →
+# 本脚本执行 systemctl restart onepanel → 整个 cgroup 被杀 → 本脚本也死了，
+# 于是"切换软链成功了，但健康检查后的清理旧版本永远不执行"。
+# 这里先把自己搬进一个独立的 scope，restart 就杀不到我们了。
+if [ -z "${OP_DETACHED:-}" ] && [ -r /proc/self/cgroup ] \
+   && grep -q "onepanel.service" /proc/self/cgroup 2>/dev/null \
+   && command -v systemd-run >/dev/null 2>&1; then
+  export OP_DETACHED=1
+  exec systemd-run --scope --quiet -- bash "$0" "$@"
+fi
+
 REPO="qxsraiy/onepanel-home"
 INSTALL_DIR="${ONEPANEL_DIR:-/opt/onepanel}"
 ENV_FILE="${INSTALL_DIR}/onepanel.env"

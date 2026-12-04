@@ -691,6 +691,8 @@ EnvironmentFile=${INSTALL_DIR}/onepanel.env
 ExecStart=${NODE_FOR_SYSTEMD} index.js
 Restart=always
 RestartSec=5
+# 【v3.41.0】只杀主进程：避免面板内升级时把 upgrade.sh 一起杀掉
+KillMode=process
 LimitNOFILE=65535
 
 [Install]
