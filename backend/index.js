@@ -520,15 +520,14 @@ async function rebuildAppSnapshot() {
       };
     })
     .filter((b) => b.url)
-    // 置顶优先 -> 网格 Y -> 网格 X -> order
-    .sort((a, b) => {
-      if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
-      const ay = a.gridY ?? 9999, by = b.gridY ?? 9999;
-      if (ay !== by) return ay - by;
-      const ax = a.gridX ?? 9999, bx = b.gridX ?? 9999;
-      if (ax !== bx) return ax - bx;
-      return (a.order || 0) - (b.order || 0);
-    });
+    // 【v3.38.1】删掉这里的二次排序：
+    //   ① isPinned 早在 v3.7.2 就废弃了，前端也不认，只留字段兼容旧客户端
+    //   ② gridX/gridY 在 v3.35.0 改成流式布局后不再用于定位
+    //   ③ order 才是唯一权威顺序，itemStore.listAll() 已经按它排好了
+    // 之前又按 isPinned/gridY/gridX/order 重排一次，导致 App/桌面小组件里的卡片顺序
+    // 和浏览器的完全对不上（历史卡片只要 isPinned:true 就会被提到组首）。
+    // 这里不再排序，直接沿用 listAll 的顺序。
+    ;
 
   const nameRows = await prisma.$queryRawUnsafe('SELECT nodeId, name FROM Member').catch(() => []);
   const nameMap = Object.fromEntries((nameRows || []).map((r) => [r.nodeId, r.name || '']));
