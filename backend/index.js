@@ -919,7 +919,7 @@ app.get('/api/sync/snapshot', authenticateNode, ah(async (req, res) => {
     })(),
     // 【v3.9.5】把 Passkey 一起下发，新节点入网就认得这些凭据
     // 【P1-5】入网时就把主题强调色和 UI 偏好带给新节点（界面立刻对齐）
-    // 注意：AppToken 刻意不下发 —— 它是"单节点+单设备"凭证，由 App 切节点时重新换
+// 【v3.38.0 变更】AppToken 现在会随入网下发（见 /api/join/snapshot 的 appTokens），
     themeAccent: await (async () => {
       try {
         const rs = await prisma.$queryRawUnsafe('SELECT themeAccent, uiPrefs FROM AppConfig WHERE id = 1');
@@ -1517,6 +1517,9 @@ app.get('/api/join/snapshot', joinPollLimiter, ah(async (req, res) => {
       changeId: c.changeId, entity: c.entity, uid: c.uid, op: c.op,
       hlc: c.hlc, payload: c.payload, sig: c.sig, nodeId: c.nodeId, pk: c.pk,
     })),
+    // 【v3.38.0】入网时一并下发 AppToken（浏览器扩展 / App 用），
+    // 新节点落地后不用再手动生成一遍。
+    appTokens: await prisma.$queryRawUnsafe('SELECT token, label FROM AppToken').catch(() => []),
     members: (await prisma.member.findMany()).map((m) => ({
       nodeId: m.nodeId, publicKey: m.publicKey, selfUrls: m.selfUrls, role: m.role, status: m.status,
     })),
@@ -1748,7 +1751,7 @@ app.post('/api/join/from', joinLimiter, ah(async (req, res) => {
   }
   // 【v3.30.4】下面这些是"入网落地"，与设备名无关 —— 之前被误包在 if (nodeName) 里，
   // 不填设备名的新节点会丢掉主题强调色 / UI 偏好 / 通行密钥。
-  // 【P1-5】落地对端的主题强调色与 UI 偏好（AppToken 刻意不下发）
+// 【P1-5】落地对端的主题强调色与 UI 偏好（AppToken 在下面单独落地）
   if (snapshot.themeAccent && snapshot.themeAccent.themeAccent) {
     await prisma.$executeRawUnsafe(
       'UPDATE AppConfig SET themeAccent = ? WHERE id = 1',
@@ -1770,6 +1773,15 @@ app.post('/api/join/from', joinLimiter, ah(async (req, res) => {
       String(pk.label || '我的通行密钥').slice(0, 40)
     ).catch(() => {});
   }
+  // 【v3.38.0】落地对端的 AppToken（浏览器扩展 / App 直接用，不用在新节点重新生成）
+  for (const at of snapshot.appTokens || []) {
+    if (!at || !at.token) continue;
+    await prisma.$executeRawUnsafe(
+      'INSERT OR REPLACE INTO AppToken (token, label, createdAt) VALUES (?, ?, ?)',
+      String(at.token), String(at.label || ''), new Date().toISOString()
+    ).catch(() => {});
+  }
+
   // 其他成员的 name 从快照带回
   for (const m of snapshot.members || []) {
     if (m.name) {
